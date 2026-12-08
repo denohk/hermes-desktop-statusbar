@@ -2,7 +2,7 @@
 
 **英文版：** [README.md](README.md)
 
-把 Hermes CLI 嘅 status bar 搬入 desktop app，另外加三粒一撳即用嘅按鈕：新對話、停止、最近會話。
+把 Hermes CLI 嘅 status bar 搬入 desktop app，另外加三粒一撳即用嘅按鈕：新對話、停止、最近會話——同時話你知**邊個 session 正在用緊 LLM**。
 
 ![Hermes desktop 狀態列：model、context 進度條、cache hit、每秒 token、輸入輸出 token，加＋■☰ 三粒掣](assets/statusbar.png)
 
@@ -52,6 +52,7 @@ Hermes desktop app 嘅狀態列**預設收埋**咗 context 用量、cache hit、
 | 欄位 | 意思 | 幾時會出現 |
 |---|---|---|
 | `deepseek-v4.1-flash` | 呢個 session 用緊邊個模型 | 永遠 |
+| `▶2 busy` | 而家有幾多個 session 正在用緊 LLM | 有 1 個或以上非閒置 session 才出 |
 | `[███░░░░░░░] 46%` | context window 用咗幾多 %（進度條 10 格） | 有 usage 數據就出 |
 | `456.6k/1.0M` | 實際用咗嘅 token 數 ／窗口上限 | 同上 |
 | `◎ 96%` | prompt cache 命中率（provider 有報才有） | 部分 provider 冇 → 自動隱藏 |
@@ -67,22 +68,43 @@ Hermes desktop app 嘅狀態列**預設收埋**咗 context 用量、cache hit、
 |---|---|---|
 | `＋` | 開一個**新對話** | 等於去新對話頁 |
 | `■` | **停止**目前跑緊嘅回合 | 冇回合跑緊時會變灰、撳唔到；用 `session.interrupt` |
-| `☰` | 彈出**最近 12 個會話**清單 | 撳任何一行即跳去該會話；清單會顯示標題同該會話用嘅模型 |
+| `☰` | 彈出**最近 12 個會話**清單，每行都帶住即時狀態 | 撳任何一行即跳去該會話；清單會顯示標題、該會話用嘅模型同狀態 |
 
 ### 撳個數字段
 
-撳狀態列上嘅數字本身，會彈出完整讀數：
+撳狀態列上嘅數字本身，會彈出完整讀數（有 session 用緊 LLM 時，最上面會多一段名單）：
 
 ```
-model: deepseek-v4.1-flash
-context: 456.6k / 1.0M (46%)
-cache hit: 96%
-speed: 63 t/s
-tokens: ↑457.2k ↓8.1k
-cost: $0.0343
+model: qwen3.8-27b
+using the LLM now (2):
+  ● RealAlt 氣壓計 — llama-3.1-8b
+  ◔ hk6 落注 — qwen3.8-27b (waiting for you)
+context: 45.6k / 128k (36%)
+cache hit: 88%
+speed: 41 t/s
+tokens: ↑12.4k ↓3.1k
 ```
 
 （`cost` 只係 provider 有報價時才出現。）
+
+### 邊個 session 用緊 LLM？
+
+同時喺兩三個對話送咗 prompt，最想知嘅係：張 GPU（或者你嘅 API 額度）而家做緊邊個？呢個 plugin 喺狀態答你：
+
+| 位置 | 睇咩 |
+|---|---|
+| 主 chip | `▶N busy` —— 有幾多個 session 唔係閒置（working／waiting／starting 都計） |
+| 撳主 chip | `using the LLM now (N):` 名單，逐個列標題、模型、狀態 |
+| `☰` 清單 | 每行前面有狀態燈，見下表 |
+
+| 燈號 | 狀態 | 意思 |
+|---|---|---|
+| `●` 綠色 | `working` | 正在生成回覆或者行緊工具 |
+| `◔` 黃色 | `waiting` | 卡住喺一個問題度——審批、clarify 提問、sudo、要密碼 |
+| `○` 灰色 | `starting` | 已接納、排緊隊，agent 未開始 |
+| （冇） | `idle` | 冇嘢跑 |
+
+數據嚟自 `session.active_list` 呢個 RPC，每 5 秒問一次。佢同 desktop app 自己個側邊欄用同一條實時數據流，所以狀態同 app 顯示一致（包括開喺另一個分頁嘅對話）。
 
 ---
 
@@ -91,7 +113,7 @@ cost: $0.0343
 | 項目 | 要求 |
 |---|---|
 | Hermes desktop app | 要有一個 ship 咗 desktop plugin SDK 嘅版本（`@hermes/plugin-sdk`） |
-| 用到的 host API | `host.state.focusedUsage`、`host.state.focusedSessionId`、`host.state.busy`、`host.state.model`、`host.navigate`；RPC `session.usage`、`session.interrupt`、`session.list` |
+| 用到的 host API | `host.state.focusedUsage`、`host.state.focusedSessionId`、`host.state.busy`、`host.state.model`、`host.navigate`；RPC `session.stats`（用量快照）、`session.active_list`（即時回合狀態）、`session.interrupt` |
 | 作業系統 | Windows / macOS / Linux 都可以（plugin 係純 JavaScript，唔關 OS 事） |
 | Node / 編譯工具 | **唔需要**。desktop app 自己載入，免 build |
 | 權限 | 只需要讀寫你自己個 `<HERMES_HOME>/desktop-plugins/` 資料夾 |
@@ -174,10 +196,11 @@ Copy-Item .\plugin.js (Join-Path $dir 'plugin.js') -Force
 
 ## 6. 第一次用會遇到嘅事
 
-- **一開 session 就有數**：plugin 每 5 秒問一次 `session.usage`，所以唔使等第一個回合完。第一個回合跑緊嗰陣數字會跳得快啲，屬正常（實時串流 + 快照兩條路一齊更新）。
+- **一開 session 就有數**：plugin 每 5 秒問一次 `session.stats`，所以唔使等第一個回合完。第一個回合跑緊嗰陣數字會跳得快啲，屬正常（實時串流 + 快照兩條路一齊更新）。
 - **`ctx%` 一開頭可能係 `0%`**：代表呢個 session 仲未送過任何 prompt，唔係壞。
 - **換模型之後數字會變**：context 上限（`/1.0M` 呢個位）係跟模型嘅。
 - **`◎` 唔見咗**：你個 provider 冇報 cache 讀取（例如部分本地模型），正常。
+- **`▶N busy` 冇出**：通常代表所有 session 都閒置（或者你只開咗一個對話），屬正常；一送 prompt 5 秒內會出現。
 
 ---
 
@@ -187,12 +210,13 @@ Copy-Item .\plugin.js (Join-Path $dir 'plugin.js') -Force
 
 | 想改 | 改邊度 |
 |---|---|
-| 更新頻率（預設 5000 ms） | 搵 `setInterval(tick, 5000)`，改個數字。**唔建議低過 2000**，因為係跨進程 RPC |
+| 更新頻率（預設 5000 ms） | 搵 `setInterval(tick, 5000)`（有兩處：用量同回合狀態），改個數字。**唔建議低過 2000**，因為係跨進程 RPC |
 | 想隱藏某個欄位（例如 t/s） | 喺 `segs.push(...)` 嗰幾行，註釋／刪走對應嗰行 |
 | 想加 `◷ 延遲` 欄 | 前提係 host 有暴露 latency 欄位；冇就自己計唔到（唔建議硬作） |
 | 進度條格數 | `contextBar(pct, 10)` 第二個參數 |
 | 按鈕圖示／文字 | `children: '＋'` / `'■'` / `'☰'` 三處 |
-| 會話清單數量 | `session.list` 參數 `{ limit: 12 }` |
+| 會話清單數量 | `session.active_list` 冇 limit 參數，client 側 `.slice(0, 12)` 就係上限 |
+| 狀態燈圖示／顏色 | `TURN_BADGE` 物件（`working` / `waiting` / `starting`） |
 
 改完**存檔即熱載**，唔使 reload（除非你改到語法錯，嗰陣會彈 toast）。
 
@@ -204,9 +228,10 @@ Copy-Item .\plugin.js (Join-Path $dir 'plugin.js') -Force
 |---|---|---|
 | 狀態列完全冇 chip | plugin 冇載入／資料夾名唔對 | 確認路徑係 `.../desktop-plugins/hermes-desktop-statusbar/plugin.js`；⌘K → Reload desktop plugins |
 | 有 toast「failed to load」 | 版本缺 API，或者檔案語法錯 | 睇 toast 全文；用 `node --check plugin.js` 驗語法 |
-| 只見 model 名，冇 `%`／token | `session.usage` 失敗（例如 gateway 未連上） | 望狀態列左邊 gateway 健康燈；重連後 5 秒會自動出數 |
+| 只見 model 名，冇 `%`／token | `session.stats` 失敗（例如 gateway 未連上） | 望狀態列左邊 gateway 健康燈；重連後 5 秒會自動出數 |
 | `■` 永遠灰色 | `host.state.busy` 未 true（冇回合跑緊） | 正常行為；送一個 prompt 之後就會亮 |
-| `☰` 清單空白 | `session.list` 回空／失敗 | 撳一下睇有冇「讀取失敗：…」字樣；gateway 斷線時會咁 |
+| `☰` 清單空白 | `session.active_list` 回空／失敗 | 撳一下睇有冇「Failed: …」字樣；gateway 斷線時會咁 |
+| `▶N busy` 數字同側邊欄唔夾 | 5 秒輪詢，最多滯後一個週期 | 等 5 秒；仲係唔夾就 Reload desktop plugins |
 | 撳 `＋` 冇反應 | 已經喺新對話頁 | 正常 |
 | 同內建 items 重複顯示 | 你右鍵開咗內建 `context-usage` 等 | 右鍵狀態列，取消勾選重複嗰幾項 |
 | 更新 Hermes 之後唔見咗 | app 更新覆蓋咗 plugin 資料夾 | 再跑一次 `install.ps1`，然後 Reload |
@@ -248,13 +273,15 @@ Hermes 本身有三個狀態項目（**預設隱藏**）：`Context usage`、`Ca
 ```
 focusedUsage（實時串流）  ┐
                           ├─► merge() ─► 狀態列 chip
-session.usage（5 秒輪詢）  ┘
+session.stats（5 秒輪詢）  ┘
+
+session.active_list（5 秒輪詢）─► ▶N busy ＋ 撳落去嘅名單 ＋ ☰ 每行狀態燈
 ```
 
 - `host.state.focusedUsage` —— desktop app 內建嘅實時 `UsageStats`，回合進行中會不停更新，但**新 session 未跑過回合之前係空**。
-- `session.usage` RPC —— 用 `focusedSessionId` 問 gateway 拎同一份統計快照，所以一開始就有 `context_used / context_max / context_percent`。兩者用 `merge()` 合併：實時值優先，缺嘅欄位由快照補。
+- `session.stats` RPC —— 用 `focusedSessionId` 問 gateway 拎同一份統計快照，所以一開始就有 `context_used / context_max / context_percent`。兩者用 `merge()` 合併：實時值優先，缺嘅欄位由快照補。
+- `session.active_list` —— 一次過回所有 live session 同佢嘅回合狀態（`working`／`waiting`／`starting`／`idle`）。呢個就係 desktop app 側邊欄自己用嗰條數據流，所以兩邊唔會唔同。
 - `session.interrupt` —— `■` 掣，帶 `session_id`。
-- `session.list` —— `☰` 掣，`{ limit: 12 }`，回 `{ sessions: [...] }`。
 - `host.navigate('/')` — `＋` 掣，去新對話；`host.navigate('/<session id>')` 跳去舊會話。
 
 全部喺 renderer 側行，冇背景 daemon、冇額外 port、冇寫檔。
@@ -277,6 +304,7 @@ session.usage（5 秒輪詢）  ┘
 - `cost` 只有 provider 有報價才出
 - `◷ 延遲` 欄未做：host 未暴露每次呼叫嘅延遲，硬作出嚟會誤導
 - 會話清單最多 12 條（可以改）
+- `▶N busy` 同 `☰` 狀態燈只覆蓋**你連住嘅嗰個 gateway**：另一個 profile 或者遠端 gateway 跑緊嘅回合唔會列出來
 - 多 profile 同時開（multiplex）時，chip 顯示嘅係**當前聚焦分頁**嗰個 session（刻意設計）
 - Hermes app 大版本更新有機會改 SDK，屆時可能要更新 plugin
 
@@ -310,6 +338,11 @@ hermes-desktop-statusbar/
 ## 15. 授權同變更紀錄
 
 MIT（見 [LICENSE](LICENSE)）。隨便用、改、再分發；保留版權聲明就夠。
+
+### v1.1.0
+- **新增：邊個 session 用緊 LLM** —— chip 加 `▶N busy`；撳 chip 彈出名單（標題、模型、狀態）；`☰` 每行加狀態燈（`●` working／`◔` waiting／`○` starting）。數據來自 `session.active_list`，每 5 秒輪詢
+- **修正用量輪詢** —— v1.0 用 `session.usage`，但佢係事件類型唔係 verb，每次都被拒，所以 chip 要等回合完才有數；而家改用 `session.stats`，session 一開就有 ctx%
+- `☰` 清單改用實時數據流，按最後活動時間排序
 
 ### v1.0.0
 - 首個公開發佈

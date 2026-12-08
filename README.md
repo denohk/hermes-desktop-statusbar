@@ -11,8 +11,9 @@
 ![Hermes desktop status bar with the model, context meter, cache hit rate, tokens per second and New / Stop / Sessions buttons](assets/statusbar.png)
 
 A single-file plugin for the [Hermes Agent](https://hermes-agent.nousresearch.com/docs) desktop app that puts
-live model, **context usage %**, cache hit rate, tokens/sec and token counts in the status bar — and adds the
-three buttons you reach for all day.
+live model, **context usage %**, cache hit rate, tokens/sec and token counts in the status bar — adds the
+three buttons you reach for all day, and tells you **which session is actually using the LLM** when several
+are busy at once.
 
 > **If this saves you a click, a ⭐ on the repo helps other Hermes users find it.**
 
@@ -41,10 +42,10 @@ It also gives you the three actions that were previously a keyboard round-trip a
 |---|---|
 | `＋` | New chat |
 | `■` | Stop the running turn (greyed out when idle) — `session.interrupt` |
-| `☰` | Popover with your 12 most recent sessions, click to jump |
+| `☰` | Popover with your 12 most recent sessions, each row carrying its live turn state — click to jump |
 
-Clicking the readout itself opens a full breakdown: model, `context used / max`, cache hit %, speed, input/output
-tokens, and session cost.
+Clicking the readout itself opens a full breakdown: model, which sessions are using the LLM right now,
+`context used / max`, cache hit %, speed, input/output tokens, and session cost.
 
 ---
 
@@ -53,6 +54,7 @@ tokens, and session cost.
 | Segment | Meaning |
 |---|---|
 | `deepseek-v4.1-flash` | model answering this session |
+| `▶2 busy` | how many sessions are using the LLM right now (only appears when ≥1) |
 | `[████░░░░░░] 42%` | context window used (a `~` prefix means estimated) |
 | `12.3k/200k` | absolute prompt tokens vs the model's window |
 | `◎ 87%` | prompt-cache hit rate |
@@ -61,6 +63,41 @@ tokens, and session cost.
 
 Everything self-hides: a provider that reports no cache reads simply never shows `◎`, a session with no usage yet
 shows just the model name.
+
+---
+
+## Which session is using the LLM?
+
+Send a prompt from two or three chats at once and the question becomes: which one is the GPU (or your API
+budget) actually working on? The plugin answers it without leaving the status bar.
+
+**The chip** — `▶N busy` appears right after the model name as soon as any session is not idle. `N` counts the
+sessions in `working`, `waiting` or `starting` state.
+
+**Click the chip** — the breakdown opens with the list, one line per busy session: title, model and state.
+
+```
+model: qwen3.8-27b
+using the LLM now (2):
+  ● RealAlt barometer — llama-3.1-8b
+  ◔ hk6 bets — qwen3.8-27b (waiting for you)
+context: 45.6k / 128k (36%)
+cache hit: 88%
+speed: 41 t/s
+tokens: ↑12.4k ↓3.1k
+```
+
+**The `☰` popover** — every row carries a live badge:
+
+| Badge | State | Meaning |
+|---|---|---|
+| `●` green | `working` | generating a reply or running tools |
+| `◔` amber | `waiting` | blocked on a question — an approval, a clarify prompt, sudo, a secret |
+| `○` grey | `starting` | admitted and queued; the agent has not started yet |
+| *(none)* | `idle` | nothing running |
+
+Data source: the `session.active_list` RPC, polled every 5 seconds. It is the same live feed the app's own
+sidebar uses, so the state matches what the desktop shows — including chats that are open in another pane.
 
 ---
 
@@ -96,10 +133,13 @@ No restart, no build step: the desktop app hot-loads plugins from that folder.
 ## Notes & caveats
 
 - Needs a Hermes desktop build that ships the desktop plugin SDK (`@hermes/plugin-sdk`) with
-  `host.state.focusedUsage`, `host.state.focusedSessionId`, `session.usage`, `session.interrupt` and `session.list`.
+  `host.state.focusedUsage`, `host.state.focusedSessionId`, `host.state.busy`, `host.state.model`, and the RPCs
+  `session.stats` (per-session usage snapshot), `session.active_list` (live turn state) and `session.interrupt`.
   Built and verified against the current release line.
-- The chip polls `session.usage` every **5 seconds** — deliberately slow; it is a read-only snapshot, and the live
-  stream covers the mid-turn updates.
+- The chip polls `session.stats` and `session.active_list` every **5 seconds** — deliberately slow; both are
+  read-only snapshots, and the live stream covers the mid-turn updates.
+- `▶N busy` and the `☰` badges only cover sessions on the gateway you are connected to. A turn running on another
+  profile or a remote gateway is not listed.
 - No data leaves your machine. No telemetry, no network calls of its own, no storage.
 - Theme-aware: every colour comes from the app's CSS variables, so it follows light/dark and custom skins.
 - If the app shows a "plugin failed to load" toast, the message names the missing capability — the plugin is
@@ -121,6 +161,25 @@ those three pills don't show the window size, the token counts, or any actions.
 - [ ] Optional `◷` latency segment (needs a host field that isn't exposed yet)
 
 Ideas and PRs welcome — this is a single file, keep it that way.
+
+---
+
+## Changelog
+
+### v1.1.0
+
+- **See which session is using the LLM.** A new `▶N busy` segment counts the sessions that are not idle; clicking
+  the chip lists each one with its title, model and state (`●` working / `◔` waiting / `○` starting); the `☰`
+  popover badges every row with the same state. Data comes from the `session.active_list` RPC, polled every 5 s.
+- **Fixed the usage poll.** v1.0 polled `session.usage`, which is an event type, not a verb — every call was
+  rejected, so the chip stayed blank until a turn finished. It now polls `session.stats` and gets the context
+  figure the moment a session opens.
+- The `☰` popover now comes from the live feed, ordered by last activity, instead of the stored list.
+
+### v1.0.0
+
+- First public release: model, context bar + %, used/window, cache hit, tokens/s, in/out tokens; `＋` / `■` / `☰`;
+  click-through breakdown with session cost; 5 s polling.
 
 ---
 
