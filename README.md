@@ -53,7 +53,7 @@ Clicking the readout itself opens a full breakdown: model, which sessions are us
 
 | Segment | Meaning |
 |---|---|
-| `deepseek-v4.1-flash` | model answering this session |
+| `deepseek-v4.1-flash` | model answering this session — read from the gateway's session record, not from the composer picker |
 | `▶2 busy` | how many sessions are using the LLM right now (only appears when ≥1) |
 | `[████░░░░░░] 42%` | context window used (a `~` prefix means estimated) |
 | `12.3k/200k` | absolute prompt tokens vs the model's window |
@@ -98,6 +98,21 @@ tokens: ↑12.4k ↓3.1k
 
 Data source: the `session.active_list` RPC, polled every 5 seconds. It is the same live feed the app's own
 sidebar uses, so the state matches what the desktop shows — including chats that are open in another pane.
+
+### The model name follows the session, not the picker
+
+The model segment used to read `host.state.model`, which is the desktop's **composer picker value** — a UI
+preference persisted per connection in localStorage, and (by design) never repainted from the session when a
+chat opens. Change the model anywhere but that picker — `/model`, the config file, another surface — and the
+chip could sit on the old name indefinitely while the gateway happily ran the new one.
+
+v1.1.1 reads the focused session's model out of `session.active_list` instead, falling back to the picker value
+only when the gateway has no row for that session yet. If the two disagree, the chip now tells you what
+actually answered your last turn.
+
+> Note this cuts one way only: the picker value is still what a **new** chat inherits as its model override. If
+> the picker is stale, the bar shows the truth for the chat in front of you while a new chat would launch on the
+> old model — open the picker and reselect the model you want.
 
 ---
 
@@ -165,6 +180,14 @@ Ideas and PRs welcome — this is a single file, keep it that way.
 ---
 
 ## Changelog
+
+### v1.1.1
+
+- **The model name is now the session's real model.** The segment read `host.state.model`, which is the desktop
+  composer's picker value — a persisted UI preference the app deliberately does not repaint from the session. A
+  model switched via `/model`, the config file or another surface left the chip showing the old name while the
+  gateway ran the new one. It now reads the focused session's model from `session.active_list`, falling back to
+  the picker value only when the gateway has no row for that session.
 
 ### v1.1.0
 

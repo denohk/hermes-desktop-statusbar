@@ -51,7 +51,7 @@ Hermes desktop app 嘅狀態列**預設收埋**咗 context 用量、cache hit、
 
 | 欄位 | 意思 | 幾時會出現 |
 |---|---|---|
-| `deepseek-v4.1-flash` | 呢個 session 用緊邊個模型 | 永遠 |
+| `deepseek-v4.1-flash` | 呢個 session 用緊邊個模型（由 gateway 嘅 session 記錄讀，唔係抄輸入框個 model 選擇器） | 永遠 |
 | `▶2 busy` | 而家有幾多個 session 正在用緊 LLM | 有 1 個或以上非閒置 session 才出 |
 | `[███░░░░░░░] 46%` | context window 用咗幾多 %（進度條 10 格） | 有 usage 數據就出 |
 | `456.6k/1.0M` | 實際用咗嘅 token 數 ／窗口上限 | 同上 |
@@ -105,6 +105,14 @@ tokens: ↑12.4k ↓3.1k
 | （冇） | `idle` | 冇嘢跑 |
 
 數據嚟自 `session.active_list` 呢個 RPC，每 5 秒問一次。佢同 desktop app 自己個側邊欄用同一條實時數據流，所以狀態同 app 顯示一致（包括開喺另一個分頁嘅對話）。
+
+### model 名跟 session,唔跟輸入框個選擇器
+
+舊版個 model 名讀 `host.state.model` —— 嗰個係 desktop **輸入框嘅 model 選擇器**值(每個連線各自存喺 localStorage),而 app 開一個對話時**刻意唔會**用 session 嘅 model 去覆蓋佢。所以只要你喺第二度轉咗 model(`/model`、config 檔、另一個介面),個 chip 可以一直顯示舊名,而 gateway 其實已經跑緊新 model。
+
+v1.1.1 改為喺 `session.active_list` 度讀**當前聚焦 session 自己嘅 model**;只有 gateway 未有嗰條 session 記錄時,才 fallback 用選擇器個值。兩者唔一致時,chip 而家會話你知上一回合真正用邊個 model。
+
+> 注意呢個改動只有單向:輸入框嗰個選擇器值,仍然係**新對話**開出嚟時會套用嘅 model override。選擇器一旦過時,狀態列對你眼前呢個對話講真話,但新對話仍然會用舊 model 開 —— 想穩陣就撳個選擇器重新揀一次。
 
 ---
 
@@ -338,6 +346,9 @@ hermes-desktop-statusbar/
 ## 15. 授權同變更紀錄
 
 MIT（見 [LICENSE](LICENSE)）。隨便用、改、再分發；保留版權聲明就夠。
+
+### v1.1.1
+- **model 名改為顯示 session 真正用緊嘅 model** —— 舊版讀 `host.state.model`，即係 desktop 輸入框個 model 選擇器值（存喺 localStorage，開對話時 app 刻意唔覆蓋）。喺別處轉咗 model（`/model`、config、其他介面）之後，chip 會一直顯示舊名。而家改讀 `session.active_list` 裡面聚焦 session 自己嘅 model，只有 gateway 有該 session 記錄時才 fallback 用選擇器值。
 
 ### v1.1.0
 - **新增：邊個 session 用緊 LLM** —— chip 加 `▶N busy`；撳 chip 彈出名單（標題、模型、狀態）；`☰` 每行加狀態燈（`●` working／`◔` waiting／`○` starting）。數據來自 `session.active_list`，每 5 秒輪詢

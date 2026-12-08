@@ -17,6 +17,11 @@
  *                                when several have pending work. The chip adds a ▶N
  *                                segment (N = non-idle sessions) and the click detail
  *                                lists them; the ☰ list badges each row.
+ *                                The focused session's OWN model from this feed also
+ *                                overrides host.state.model for the model segment:
+ *                                host.state.model is the composer picker value (a
+ *                                persisted UI pick), which can lag behind the model
+ *                                the gateway actually ran.
  *
  * Actions
  *   ＋  navigate to the new-chat route
@@ -242,13 +247,18 @@ function SessionsList({ onClose }) {
 }
 
 function StatusBarChip() {
-  const model = useValue(host.state.model)
+  const hostModel = useValue(host.state.model)
   const live = useValue(host.state.focusedUsage)
   const busy = useValue(host.state.busy)
   const runtimeId = useValue(host.state.focusedSessionId)
   const [snapshot, setSnapshot] = useState(null)
   const [open, setOpen] = useState(false)
-  const [activeRows, setActiveRows] = useState([])
+  // Every live session + its turn state. Kept whole (idle rows included) so the
+  // focused session's OWN model can be read out of it: host.state.model is the
+  // desktop COMPOSER picker value (persisted in localStorage, and deliberately
+  // not repainted from the session on open), so it can sit at a stale model
+  // while the gateway has long since run a different one.
+  const [liveRows, setLiveRows] = useState([])
 
   // Which sessions are actually using the LLM right now: poll the gateway's
   // live turn states. working = generating/running tools, waiting = blocked
@@ -261,7 +271,7 @@ function StatusBarChip() {
         .then(r => {
           if (!alive) return
           const all = (r && r.sessions) || []
-          setActiveRows(all.filter(s => s && s.id && s.status && s.status !== 'idle'))
+          setLiveRows(all.filter(s => s && s.id))
         })
         .catch(() => {})
     }
@@ -317,6 +327,13 @@ function StatusBarChip() {
   }, [runtimeId])
 
   const u = merge(live, snapshot)
+  // The session's own model wins over the composer picker value: the gateway
+  // row is what actually answered the last turn, while host.state.model is a
+  // persisted UI pick that can lag behind (switched elsewhere, or the app
+  // reloaded before the picker was repainted).
+  const focusedRow = runtimeId ? liveRows.find(r => r.id === runtimeId) : null
+  const model = (focusedRow && focusedRow.model) || hostModel
+  const busyRows = liveRows.filter(r => r.status && r.status !== 'idle')
   const pct = num(u.context_percent)
   const used = num(u.context_used) || 0
   const max = num(u.context_max) || 0
@@ -325,7 +342,7 @@ function StatusBarChip() {
 
   const segs = []
   if (model) segs.push(String(model).split('/').pop())
-  if (activeRows.length > 0) segs.push('▶' + activeRows.length + ' busy')
+  if (busyRows.length > 0) segs.push('▶' + busyRows.length + ' busy')
   if (pct != null) segs.push('[' + contextBar(pct) + '] ' + (u.context_estimated ? '~' : '') + Math.round(pct) + '%')
   if (max > 0) segs.push(kfmt(used) + '/' + kfmt(max))
   if (cache != null) segs.push('◎ ' + Math.round(cache) + '%')
@@ -334,9 +351,9 @@ function StatusBarChip() {
   const text = segs.join('  │  ')
 
   const busyDetail =
-    activeRows.length > 0
-      ? '\nusing the LLM now (' + activeRows.length + '):\n' +
-        activeRows
+    busyRows.length > 0
+      ? '\nusing the LLM now (' + busyRows.length + '):\n' +
+        busyRows
           .map(s => '  ' + (s.status === 'working' ? '●' : s.status === 'waiting' ? '◔' : '○') +
             ' ' + (s.title || s.id) + (s.model ? ' — ' + s.model : '') +
             (s.status === 'waiting' ? ' (waiting for you)' : ''))
